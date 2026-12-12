@@ -1,9 +1,10 @@
 'use client';
+
 import BulkImportTab from './BulkImportTab';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase, supabaseConfigError } from '@/lib/supabase';
-import { Category, DeliveryArea, MenuItem } from '@/lib/types';
+import { Category, DeliveryArea, MenuItem, MenuVariant } from '@/lib/types';
 
 interface OrderItemJson {
   id: string;
@@ -54,6 +55,7 @@ export default function AdminDashboardPage() {
   const [uploadingImage, setUploadingImage] = useState(false);
   const [dishIsDeal, setDishIsDeal] = useState(false);
   const [dishIsInstant, setDishIsInstant] = useState(false);
+  const [dishVariants, setDishVariants] = useState<MenuVariant[]>([]);
   const [dishIsAvailable, setDishIsAvailable] = useState(true);
 
   // Category Form State
@@ -122,6 +124,7 @@ export default function AdminDashboardPage() {
 
   // --- MENU ITEM ACTIONS ---
   const resetDishForm = () => {
+    setDishVariants([]);
     setEditingItemId(null);
     setDishName('');
     setDishCategoryId('');
@@ -208,20 +211,39 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     if (!supabase) return;
 
-const payload = {
-      name: dishName.trim(),
-      category_id: dishCategoryId || null,
-      description: dishDesc.trim() || null,
-      price: Number(dishPrice),
-      discount_price:
-        dishDiscountPrice && Number(dishDiscountPrice) > 0
-          ? Number(dishDiscountPrice)
-          : null,
-      image_url: dishImageUrl.trim() || null,
-      is_deal: dishIsDeal,
-      is_instant_available: dishIsInstant,
-      is_available: dishIsAvailable,
-    };
+const cleanVariants = dishVariants
+   .filter((v) => v.label.trim() && Number(v.price) > 0)
+   .map((v) => ({
+     label: v.label.trim(),
+     price: Number(v.price),
+     discount_price:
+       v.discount_price && Number(v.discount_price) > 0
+         ? Number(v.discount_price)
+         : null,
+   }));
+
+ const basePrice =
+   cleanVariants.length > 0
+     ? Math.min(...cleanVariants.map((v) => v.price))
+     : Number(dishPrice);
+
+ const payload = {
+   name: dishName.trim(),
+   category_id: dishCategoryId || null,
+   description: dishDesc.trim() || null,
+   price: basePrice,
+   discount_price:
+     cleanVariants.length === 0 &&
+     dishDiscountPrice &&
+     Number(dishDiscountPrice) > 0
+       ? Number(dishDiscountPrice)
+       : null,
+   variants: cleanVariants.length > 0 ? cleanVariants : null,
+   image_url: dishImageUrl.trim() || null,
+   is_deal: dishIsDeal,
+   is_instant_available: dishIsInstant,
+   is_available: dishIsAvailable,
+ };
 
     if (editingItemId) {
       const { error } = await supabase
@@ -244,6 +266,7 @@ const payload = {
   };
 
   const startEditDish = (item: MenuItem) => {
+    setDishVariants(item.variants || []);
     setEditingItemId(item.id);
     setDishName(item.name);
     setDishCategoryId(item.category_id || '');
@@ -539,7 +562,7 @@ const handleAddCategory = async (e: React.FormEvent) => {
                   placeholder="Price (Rs.)"
                   value={dishPrice}
                   onChange={(e) => setDishPrice(e.target.value)}
-                  required
+                  required={dishVariants.length === 0}
                   className="rounded-md border border-[#1f140e]/20 px-3 py-2 text-sm outline-none focus:border-[#c40c18]"
                 />
                 <input
@@ -587,7 +610,93 @@ const handleAddCategory = async (e: React.FormEvent) => {
                   />
                 </label>
               </div>
-
+              {/* Optional Size / Price Variants */}
+           <div className="rounded-md bg-[#fef2dc] border border-[#1f140e]/15 p-3 space-y-2">
+             <div className="flex items-center justify-between">
+               <span className="text-xs font-bold uppercase text-[#1f140e]">
+                 Size Options (Optional — e.g. Half KG, Full KG)
+               </span>
+               <button
+                 type="button"
+                 onClick={() =>
+                   setDishVariants((prev) => [
+                     ...prev,
+                     { label: '', price: 0, discount_price: null },
+                   ])
+                 }
+                 className="rounded bg-[#c40c18] text-[#fef2dc] px-2.5 py-1 text-[11px] font-bold uppercase"
+               >
+                 + Add Size
+               </button>
+             </div>
+             {/* Render each variant input row */}
+             {dishVariants.map((v, idx) => (
+               <div
+                 key={idx}
+                 className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center"
+               >
+                 <input
+                   type="text"
+                   placeholder="Size (e.g. Half KG)"
+                   value={v.label}
+                   onChange={(e) =>
+                     setDishVariants((prev) =>
+                       prev.map((item, i) =>
+                         i === idx ? { ...item, label: e.target.value } : item
+                       )
+                     )
+                   }
+                   className="rounded border border-[#1f140e]/20 bg-white px-2.5 py-1.5 text-xs"
+                 />
+                 <input
+                   type="number"
+                   placeholder="Price (Rs.)"
+                   value={v.price || ''}
+                   onChange={(e) =>
+                     setDishVariants((prev) =>
+                       prev.map((item, i) =>
+                         i === idx
+                           ? { ...item, price: Number(e.target.value) }
+                           : item
+                       )
+                     )
+                   }
+                   className="rounded border border-[#1f140e]/20 bg-white px-2.5 py-1.5 text-xs"
+                 />
+                 <input
+                   type="number"
+                   placeholder="Discount Price (Opt.)"
+                   value={v.discount_price || ''}
+                   onChange={(e) =>
+                     setDishVariants((prev) =>
+                       prev.map((item, i) =>
+                         i === idx
+                           ? {
+                               ...item,
+                               discount_price: e.target.value
+                                 ? Number(e.target.value)
+                                 : null,
+                             }
+                           : item
+                       )
+                     )
+                   }
+                   className="rounded border border-[#1f140e]/20 bg-white px-2.5 py-1.5 text-xs"
+                 />
+                 <button
+                   type="button"
+                   onClick={() =>
+                     setDishVariants((prev) =>
+                       prev.filter((_, i) => i !== idx)
+                     )
+                   }
+                   className="text-xs font-bold uppercase text-[#c40c18] text-left sm:text-center"
+                 >
+                   Remove
+                 </button>
+               </div>
+             ))}
+           </div>
               <div className="flex flex-wrap gap-4 pt-1 text-xs font-semibold">
                 <label className="flex items-center gap-1.5">
                   <input

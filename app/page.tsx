@@ -2,7 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, supabaseConfigError } from '@/lib/supabase';
-import { CartItem, Category, DeliveryArea, MenuItem } from '@/lib/types';
+import {
+  CartItem,
+  Category,
+  DeliveryArea,
+  MenuItem,
+  MenuVariant,
+} from '@/lib/types';
 
 const WHATSAPP_NUMBER =
   process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '923414912125';
@@ -13,14 +19,17 @@ export default function HomePage() {
   const [areas, setAreas] = useState<DeliveryArea[]>([]);
   const [loading, setLoading] = useState(supabase !== null);
 
-  // 'all' = 24-48h Pre-Order + 1-Hr items | 'instant' = Only 1-Hour Available
   const [menuMode, setMenuMode] = useState<'all' | 'instant'>('all');
-
-  // null = Horizontal Home View | categoryId = Continuous Vertical Menu scrolled to that category
   const [verticalCategoryId, setVerticalCategoryId] = useState<string | null>(
     null
   );
   const categoryRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  // Tracks selected size label per dish card & expanded mobile description
+  const [selectedVariants, setSelectedVariants] = useState<
+    Record<string, string>
+  >({});
+  const [expandedDescId, setExpandedDescId] = useState<string | null>(null);
 
   // Cart & Checkout state
   const [cart, setCart] = useState<Record<string, CartItem>>({});
@@ -65,7 +74,6 @@ export default function HomePage() {
     loadStoreData();
   }, []);
 
-  // Scroll to the selected category when entering Vertical Browse View
   useEffect(() => {
     if (verticalCategoryId && categoryRefs.current[verticalCategoryId]) {
       setTimeout(() => {
@@ -85,8 +93,18 @@ export default function HomePage() {
     return map;
   }, [categories]);
 
-  const getPricing = (item: MenuItem) => {
-    const original = Number(item.price);
+  const getActiveVariant = (item: MenuItem): MenuVariant | null => {
+    if (!item.variants || item.variants.length === 0) return null;
+    const chosenLabel = selectedVariants[item.id];
+    return (
+      item.variants.find((v) => v.label === chosenLabel) || item.variants[0]
+    );
+  };
+
+  // Applies item/variant discount_price first, then automatic category discount
+  const getPricing = (item: MenuItem, variant: MenuVariant | null) => {
+    const original = variant ? Number(variant.price) : Number(item.price);
+    const rawDiscount = variant ? variant.discount_price : item.discount_price;
     const catDiscount =
       item.category_id && categoryMap[item.category_id]
         ? categoryMap[item.category_id].discount_percent
@@ -94,12 +112,12 @@ export default function HomePage() {
 
     let final = original;
     if (
-      item.discount_price !== null &&
-      item.discount_price !== undefined &&
-      Number(item.discount_price) > 0 &&
-      Number(item.discount_price) < original
+      rawDiscount !== null &&
+      rawDiscount !== undefined &&
+      Number(rawDiscount) > 0 &&
+      Number(rawDiscount) < original
     ) {
-      final = Number(item.discount_price);
+      final = Number(rawDiscount);
     } else if (catDiscount > 0) {
       final = Math.round(original * (1 - catDiscount / 100));
     }
@@ -112,6 +130,9 @@ export default function HomePage() {
     return { original, final, discountPercent };
   };
 
+  const getCartKey = (itemId: string, variantLabel: string | null) =>
+    variantLabel ? `${itemId}__${variantLabel}` : itemId;
+
   const visibleItems = useMemo(() => {
     return menuMode === 'instant'
       ? items.filter((i) => i.is_instant_available)
@@ -123,14 +144,18 @@ export default function HomePage() {
     [visibleItems]
   );
 
-  const addToCart = (item: MenuItem) => {
-    const { original, final } = getPricing(item);
+  const addToCart = (item: MenuItem, variant: MenuVariant | null) => {
+    const variantLabel = variant ? variant.label : null;
+    const key = getCartKey(item.id, variantLabel);
+    const { original, final } = getPricing(item, variant);
+
     setCart((prev) => {
-      const existing = prev[item.id];
+      const existing = prev[key];
       return {
         ...prev,
-        [item.id]: {
+        [key]: {
           item,
+          variantLabel,
           qty: existing ? existing.qty + 1 : 1,
           originalPrice: original,
           finalPrice: final,
@@ -139,24 +164,25 @@ export default function HomePage() {
     });
   };
 
-  const updateQty = (itemId: string, delta: number) => {
+  const updateQty = (cartKey: string, delta: number) => {
     setCart((prev) => {
-      const existing = prev[itemId];
+      const existing = prev[cartKey];
       if (!existing) return prev;
       const nextQty = existing.qty + delta;
       if (nextQty <= 0) {
         const copy = { ...prev };
-        delete copy[itemId];
+        delete copy[cartKey];
         return copy;
       }
       return {
         ...prev,
-        [itemId]: { ...existing, qty: nextQty },
+        [cartKey]: { ...existing, qty: nextQty },
       };
     });
   };
 
-  const cartList = Object.values(cart);
+  const cartEntries = Object.entries(cart);
+  const cartList = cartEntries.map(([, v]) => v);
   const totalCount = cartList.reduce((sum, c) => sum + c.qty, 0);
   const subtotalOriginal = cartList.reduce(
     (sum, c) => sum + c.originalPrice * c.qty,
@@ -196,7 +222,10 @@ export default function HomePage() {
 
     const orderItemsPayload = cartList.map((c) => ({
       id: c.item.id,
-      name: c.item.name,
+      name: c.variantLabel
+        ? `${c.item.name} (${c.variantLabel})`
+        : c.item.name,
+      variant: c.variantLabel,
       qty: c.qty,
       original_price: c.originalPrice,
       final_price: c.finalPrice,
@@ -226,12 +255,14 @@ export default function HomePage() {
     }
 
     const itemLines = cartList
-      .map(
-        (c) =>
-          `• ${c.qty}x ${c.item.name} (${
-            c.item.is_instant_available ? '1-Hr' : '24-48h'
-          }) - Rs. ${c.finalPrice * c.qty}`
-      )
+      .map((c) => {
+        const title = c.variantLabel
+          ? `${c.item.name} (${c.variantLabel})`
+          : c.item.name;
+        return `• ${c.qty}x ${title} (${
+          c.item.is_instant_available ? '1-Hr' : '24-48h'
+        }) - Rs. ${c.finalPrice * c.qty}`;
+      })
       .join('\n');
 
     const message = [
@@ -267,20 +298,29 @@ export default function HomePage() {
     options: { fullWidth?: boolean; isDealCard?: boolean } = {}
   ) => {
     const { fullWidth = false, isDealCard = false } = options;
-    const { original, final, discountPercent } = getPricing(item);
-    const qty = cart[item.id]?.qty || 0;
+    const activeVariant = getActiveVariant(item);
+    const { original, final, discountPercent } = getPricing(
+      item,
+      activeVariant
+    );
+    const cartKey = getCartKey(
+      item.id,
+      activeVariant ? activeVariant.label : null
+    );
+    const qty = cart[cartKey]?.qty || 0;
+    const isDescExpanded = expandedDescId === item.id;
 
     return (
       <div
         key={item.id}
-        className={`bg-white rounded-lg overflow-hidden shadow-sm flex flex-col justify-between shrink-0 ${
+        className={`relative bg-white rounded-lg shadow-sm flex flex-col justify-between shrink-0 ${
           isDealCard
             ? 'border-2 border-[#ffbd59]'
             : 'border border-[#1f140e]/10'
-        } ${fullWidth ? 'w-full' : 'w-[215px] snap-start'}`}
+        } ${fullWidth ? 'w-full' : 'w-[220px] snap-start'}`}
       >
         <div>
-          <div className="relative w-full aspect-square bg-[#ffbd59]/20 overflow-hidden">
+          <div className="relative w-full aspect-square rounded-t-lg bg-[#ffbd59]/20 overflow-hidden">
             {item.image_url ? (
               <img
                 src={item.image_url}
@@ -316,10 +356,55 @@ export default function HomePage() {
             <h3 className="font-display text-lg leading-tight uppercase text-[#1f140e] line-clamp-1">
               {item.name}
             </h3>
+
+            {/* Description with Hover Tooltip (Desktop) & Tap Expand (Mobile) */}
             {item.description && (
-              <p className="text-xs text-[#1f140e]/65 mt-0.5 line-clamp-1">
-                {item.description}
-              </p>
+              <div className="relative group mt-0.5">
+                <p
+                  onClick={() =>
+                    setExpandedDescId(isDescExpanded ? null : item.id)
+                  }
+                  title={item.description}
+                  className={`text-xs text-[#1f140e]/65 cursor-pointer ${
+                    isDescExpanded ? '' : 'line-clamp-1'
+                  }`}
+                >
+                  {item.description}
+                </p>
+
+                {/* Hover Tooltip on Desktop */}
+                <div className="hidden group-hover:block absolute left-0 right-0 top-full mt-1 z-20 rounded-md bg-[#fef2dc] border border-[#c40c18] p-2 text-xs text-[#1f140e] shadow-lg">
+                  {item.description}
+                </div>
+              </div>
+            )}
+
+            {/* Tappable Size Variant Pills */}
+            {item.variants && item.variants.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {item.variants.map((v) => {
+                  const isSelected = activeVariant?.label === v.label;
+                  return (
+                    <button
+                      key={v.label}
+                      type="button"
+                      onClick={() =>
+                        setSelectedVariants((prev) => ({
+                          ...prev,
+                          [item.id]: v.label,
+                        }))
+                      }
+                      className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase border ${
+                        isSelected
+                          ? 'bg-[#c40c18] text-[#fef2dc] border-[#c40c18]'
+                          : 'bg-white text-[#1f140e] border-[#1f140e]/30'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
@@ -339,7 +424,7 @@ export default function HomePage() {
           {qty === 0 ? (
             <button
               type="button"
-              onClick={() => addToCart(item)}
+              onClick={() => addToCart(item, activeVariant)}
               className="rounded-md bg-[#c40c18] text-[#fef2dc] font-display text-sm uppercase px-3.5 py-1.5 active:opacity-80"
             >
               ADD
@@ -348,7 +433,7 @@ export default function HomePage() {
             <div className="flex items-center rounded-md border border-[#c40c18] bg-[#fef2dc] overflow-hidden">
               <button
                 type="button"
-                onClick={() => updateQty(item.id, -1)}
+                onClick={() => updateQty(cartKey, -1)}
                 className="px-2.5 py-1 font-bold text-[#c40c18] active:bg-[#c40c18] active:text-[#fef2dc]"
               >
                 -
@@ -358,7 +443,7 @@ export default function HomePage() {
               </span>
               <button
                 type="button"
-                onClick={() => updateQty(item.id, 1)}
+                onClick={() => updateQty(cartKey, 1)}
                 className="px-2.5 py-1 font-bold text-[#c40c18] active:bg-[#c40c18] active:text-[#fef2dc]"
               >
                 +
@@ -372,63 +457,79 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-[#fef2dc] pb-28">
-      {/* Sticky Brand Header */}
-      <header className="sticky top-0 z-30 bg-[#c40c18] text-[#fef2dc] border-b-2 border-[#ffbd59] shadow-sm">
-        <div className="max-w-4xl mx-auto px-3 py-2.5 flex items-center justify-between">
+      {/* Upgraded Sticky Brand Navbar */}
+      <header className="sticky top-0 z-30 bg-gradient-to-r from-[#c40c18] via-[#b30a15] to-[#8f060f] text-[#fef2dc] border-b-2 border-[#ffbd59] shadow-md">
+        <div className="max-w-4xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
           <div
             onClick={() => setVerticalCategoryId(null)}
-            className="flex items-center gap-2.5 cursor-pointer"
+            className="flex items-center gap-3 cursor-pointer"
           >
             <img
               src="/logo.png"
               alt="Gujranwala Food Craze"
-              className="w-11 h-11 rounded-full object-cover border-2 border-[#ffbd59] bg-[#c40c18]"
+              className="w-11 h-11 rounded-full object-cover border-2 border-[#ffbd59] ring-2 ring-[#ffbd59]/30 bg-[#c40c18]"
             />
             <div>
-              <h1 className="font-display text-xl leading-none uppercase tracking-wide">
+              <h1 className="font-display text-xl sm:text-2xl leading-none uppercase tracking-wide">
                 Gujranwala Food Craze
               </h1>
-              <p className="text-[10px] text-[#ffbd59] uppercase tracking-wider mt-0.5">
-                The Taste of Punjab
-              </p>
+              <div className="flex items-center gap-1.5 mt-1">
+                <span className="rounded bg-[#ffbd59] text-[#1f140e] text-[9px] font-bold uppercase px-1.5 py-0.5">
+                  Homemade
+                </span>
+                <span className="text-[10px] text-[#fef2dc]/85 uppercase tracking-wider">
+                  The Taste of Punjab
+                </span>
+              </div>
             </div>
           </div>
 
-          {verticalCategoryId && (
-            <button
-              type="button"
-              onClick={() => setVerticalCategoryId(null)}
-              className="rounded-md bg-[#ffbd59] text-[#1f140e] font-display text-xs uppercase px-3.5 py-1.5"
+          <div className="flex items-center gap-2">
+            <a
+              href={`tel:+${WHATSAPP_NUMBER}`}
+              className="hidden sm:inline-block rounded-md bg-[#7a050c] border border-[#ffbd59]/40 text-[#fef2dc] text-xs font-semibold px-2.5 py-1.5"
             >
-              Home View
-            </button>
-          )}
+              0341 4912125
+            </a>
+
+            {verticalCategoryId && (
+              <button
+                type="button"
+                onClick={() => setVerticalCategoryId(null)}
+                className="rounded-md bg-[#ffbd59] text-[#1f140e] font-display text-xs uppercase px-3.5 py-1.5 shadow-sm"
+              >
+                Home View
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* 1-Hour Available vs All Menu Switch */}
-        <div className="max-w-4xl mx-auto px-3 pb-2.5 grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setMenuMode('all')}
-            className={`rounded-md py-1.5 font-display text-sm uppercase border ${
-              menuMode === 'all'
-                ? 'bg-[#fef2dc] text-[#c40c18] border-[#fef2dc]'
-                : 'bg-[#a60913] text-[#fef2dc] border-[#fef2dc]/30'
-            }`}
-          >
-            All Menu (24-48h)
-          </button>
-          <button
-            type="button"
-            onClick={() => setMenuMode('instant')}
-            className={`rounded-md py-1.5 font-display text-sm uppercase border ${
-              menuMode === 'instant'
-                ? 'bg-[#ffbd59] text-[#1f140e] border-[#ffbd59]'
-                : 'bg-[#a60913] text-[#fef2dc] border-[#fef2dc]/30'
-            }`}
-          >
-            Available Now (1-Hr)
-          </button>
+        {/* Sleek Nested 1-Hour vs Pre-Order Switcher */}
+        <div className="max-w-4xl mx-auto px-3 pb-2.5">
+          <div className="bg-[#7a050c] p-1 rounded-lg grid grid-cols-2 gap-1 border border-[#ffbd59]/25">
+            <button
+              type="button"
+              onClick={() => setMenuMode('all')}
+              className={`rounded-md py-1.5 font-display text-sm uppercase ${
+                menuMode === 'all'
+                  ? 'bg-[#fef2dc] text-[#c40c18] shadow-sm'
+                  : 'text-[#fef2dc]/85'
+              }`}
+            >
+              All Menu (24-48h)
+            </button>
+            <button
+              type="button"
+              onClick={() => setMenuMode('instant')}
+              className={`rounded-md py-1.5 font-display text-sm uppercase ${
+                menuMode === 'instant'
+                  ? 'bg-[#ffbd59] text-[#1f140e] shadow-sm'
+                  : 'text-[#fef2dc]/85'
+              }`}
+            >
+              Available Now (1-Hr)
+            </button>
+          </div>
         </div>
       </header>
 
@@ -444,7 +545,8 @@ export default function HomePage() {
                 Fresh Ghar Ka Khana
               </h2>
               <p className="text-xs text-[#fef2dc]/85 mt-1">
-                Pre-order 24-48h ahead or grab 1-hour ready dishes across Gujranwala.
+                Pre-order 24-48h ahead or grab 1-hour ready dishes across
+                Gujranwala.
               </p>
             </div>
             <div className="hidden sm:flex flex-col items-end shrink-0 text-right">
@@ -509,7 +611,7 @@ export default function HomePage() {
                   ref={(el) => {
                     categoryRefs.current[cat.id] = el;
                   }}
-                  className="scroll-mt-28"
+                  className="scroll-mt-32"
                 >
                   <div className="flex items-center justify-between border-b-2 border-[#c40c18] pb-1.5 mb-3">
                     <h2 className="font-display text-2xl uppercase text-[#1f140e]">
@@ -534,7 +636,6 @@ export default function HomePage() {
         ) : (
           /* HORIZONTAL SWIPE HOME VIEW */
           <div className="space-y-6">
-            {/* Highlighted Deals Section at Top */}
             {dealItems.length > 0 && (
               <section className="rounded-lg bg-[#ffbd59]/20 border border-[#ffbd59] p-3">
                 <div className="flex items-center justify-between mb-2.5">
@@ -556,7 +657,6 @@ export default function HomePage() {
               </section>
             )}
 
-            {/* Main Menu Categories in Admin sort_order */}
             {categories.map((cat) => {
               const catItems = visibleItems.filter(
                 (i) => i.category_id === cat.id
@@ -600,7 +700,8 @@ export default function HomePage() {
                   Menu Coming Right Up
                 </p>
                 <p className="text-xs text-[#1f140e]/65 mt-1">
-                  Add your first dishes in the Admin panel and they will appear here.
+                  Add your first dishes in the Admin panel and they will appear
+                  here.
                 </p>
               </div>
             )}
@@ -608,7 +709,7 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Always-On Floating WhatsApp Contact Button (Bottom Right) */}
+      {/* Always-On Floating WhatsApp Contact Button */}
       <a
         href={`https://wa.me/${WHATSAPP_NUMBER}`}
         target="_blank"
@@ -664,16 +765,16 @@ export default function HomePage() {
               </button>
             </div>
 
-            {/* Cart Items List */}
             <div className="space-y-2 mb-4">
-              {cartList.map((c) => (
+              {cartEntries.map(([key, c]) => (
                 <div
-                  key={c.item.id}
+                  key={key}
                   className="rounded-md bg-white border border-[#1f140e]/10 p-2.5 flex items-center justify-between gap-2"
                 >
                   <div>
                     <p className="font-display text-base uppercase leading-tight">
                       {c.item.name}
+                      {c.variantLabel ? ` (${c.variantLabel})` : ''}
                     </p>
                     <p className="text-[11px] text-[#1f140e]/60">
                       {c.item.is_instant_available
@@ -687,7 +788,7 @@ export default function HomePage() {
                     <div className="flex items-center rounded border border-[#c40c18] overflow-hidden">
                       <button
                         type="button"
-                        onClick={() => updateQty(c.item.id, -1)}
+                        onClick={() => updateQty(key, -1)}
                         className="px-2 py-0.5 font-bold text-[#c40c18]"
                       >
                         -
@@ -695,7 +796,7 @@ export default function HomePage() {
                       <span className="px-2 text-xs font-bold">{c.qty}</span>
                       <button
                         type="button"
-                        onClick={() => updateQty(c.item.id, 1)}
+                        onClick={() => updateQty(key, 1)}
                         className="px-2 py-0.5 font-bold text-[#c40c18]"
                       >
                         +
@@ -709,7 +810,6 @@ export default function HomePage() {
               ))}
             </div>
 
-            {/* Customer Details Form */}
             <form onSubmit={handleConfirmOrder} className="space-y-3">
               <input
                 type="text"
@@ -752,7 +852,6 @@ export default function HomePage() {
                 className="w-full rounded-md bg-white border border-[#1f140e]/20 px-3 py-2.5 text-sm outline-none focus:border-[#c40c18]"
               />
 
-              {/* Bill Summary */}
               <div className="rounded-md bg-white border border-[#1f140e]/15 p-3 space-y-1 text-sm">
                 <div className="flex justify-between">
                   <span>Subtotal</span>

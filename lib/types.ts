@@ -6,6 +6,12 @@ export interface Category {
   is_active: boolean;
 }
 
+export interface MenuVariant {
+  label: string;
+  price: number;
+  discount_price?: number | null;
+}
+
 export interface MenuItem {
   id: string;
   category_id: string | null;
@@ -13,6 +19,7 @@ export interface MenuItem {
   description: string | null;
   price: number;
   discount_price: number | null;
+  variants?: MenuVariant[] | null;
   image_url: string | null;
   is_deal: boolean;
   is_instant_available: boolean;
@@ -28,6 +35,7 @@ export interface DeliveryArea {
 
 export interface CartItem {
   item: MenuItem;
+  variantLabel: string | null;
   qty: number;
   originalPrice: number;
   finalPrice: number;
