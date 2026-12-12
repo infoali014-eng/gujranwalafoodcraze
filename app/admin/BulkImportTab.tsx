@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Category } from '@/lib/types';
+import { Category, MenuVariant } from '@/lib/types';
 
 interface BulkRow {
   localId: string;
@@ -11,6 +11,7 @@ interface BulkRow {
   price: string;
   discount_price: string;
   description: string;
+  variants: string;
   is_deal: boolean;
   is_instant_available: boolean;
   photoId: string | null;
@@ -84,6 +85,25 @@ function toBool(val: string | undefined): boolean {
   return ['true', '1', 'yes', 'y'].includes(val.trim().toLowerCase());
 }
 
+// Parses "Half KG:950:850 | Full KG:1800:1650" or "Half KG:950 | Full KG:1800"
+function parseVariants(raw: string | undefined): MenuVariant[] | null {
+  if (!raw || !raw.trim()) return null;
+
+  const list = raw
+    .split('|')
+    .map((part) => {
+      const [label, priceStr, discStr] = part.split(':').map((s) => s.trim());
+      const price = Number(priceStr);
+      const discount_price =
+        discStr && Number(discStr) > 0 ? Number(discStr) : null;
+      if (!label || !(price > 0)) return null;
+      return { label, price, discount_price };
+    })
+    .filter(Boolean) as MenuVariant[];
+
+  return list.length > 0 ? list : null;
+}
+
 function cropToSquareBlob(file: File, size = 800): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -131,9 +151,9 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
 
   const handleDownloadTemplate = () => {
     const csvContent = [
-      'name,category,price,discount_price,description,is_deal,is_instant_available',
-      'Chicken Karahi 1kg,Desi Specials,1800,1650,"Fresh homemade desi ghee karahi",false,true',
-      'Family Biryani Deal,Homemade Deals,2500,2200,"2kg Chicken Biryani with Raita & Salad",true,false',
+      'name,category,price,discount_price,description,is_deal,is_instant_available,variants',
+      'Chicken Karahi,Desi Specials,950,,"Fresh homemade desi ghee karahi",false,true,"Half KG:950:850 | Full KG:1800:1650"',
+      'Family Biryani Deal,Homemade Deals,2500,2200,"2kg Chicken Biryani with Raita & Salad",true,false,',
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -166,6 +186,7 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
       price: cols[idx('price')] || '',
       discount_price: cols[idx('discount_price')] || '',
       description: cols[idx('description')] || '',
+      variants: idx('variants') >= 0 ? cols[idx('variants')] || '' : '',
       is_deal: toBool(cols[idx('is_deal')]),
       is_instant_available: toBool(cols[idx('is_instant_available')]),
       photoId: null,
@@ -186,6 +207,7 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
         price: '',
         discount_price: '',
         description: '',
+        variants: '',
         is_deal: false,
         is_instant_available: false,
         photoId: null,
@@ -247,9 +269,14 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      if (!r.name.trim() || !r.category.trim() || Number(r.price) <= 0) {
+      const parsedVars = parseVariants(r.variants);
+      if (
+        !r.name.trim() ||
+        !r.category.trim() ||
+        (Number(r.price) <= 0 && !parsedVars)
+      ) {
         notify(
-          `Error: Row ${i + 1} needs a Dish Name, Category, and Price > 0.`
+          `Error: Row ${i + 1} needs a Dish Name, Category, and Price (or Sizes).`
         );
         return;
       }
@@ -258,7 +285,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
     setSavingAll(true);
 
     try {
-      // 1. Match existing categories or auto-create new ones
       const catMap: Record<string, string> = {};
       categories.forEach((c) => {
         catMap[c.name.trim().toLowerCase()] = c.id;
@@ -298,7 +324,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
         });
       }
 
-      // 2. Upload only assigned unique photos to Supabase Storage
       const assignedPhotoIds = Array.from(
         new Set(rows.map((r) => r.photoId).filter(Boolean) as string[])
       );
@@ -334,12 +359,14 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
         uploadedUrlMap[pid] = data.publicUrl;
       }
 
-      // 3. Batch insert all menu items
       setProgressText(`Saving ${rows.length} dishes...`);
       const menuPayload = rows.map((r) => {
-        const origPrice = Number(r.price);
+        const parsedVariants = parseVariants(r.variants);
+        const origPrice = parsedVariants
+          ? Math.min(...parsedVariants.map((v) => v.price))
+          : Number(r.price);
         const discPrice =
-          r.discount_price && Number(r.discount_price) > 0
+          !parsedVariants && r.discount_price && Number(r.discount_price) > 0
             ? Number(r.discount_price)
             : null;
 
@@ -348,6 +375,7 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
           category_id: catMap[r.category.trim().toLowerCase()] || null,
           price: origPrice,
           discount_price: discPrice,
+          variants: parsedVariants,
           description: r.description.trim() || null,
           image_url: r.photoId ? uploadedUrlMap[r.photoId] || null : null,
           is_deal: r.is_deal,
@@ -383,7 +411,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
 
   return (
     <div className="space-y-5">
-      {/* Step 1 & 2 Controls */}
       <div className="bg-white rounded-lg border border-[#1f140e]/15 p-4 space-y-3 shadow-sm">
         <h2 className="font-display text-xl uppercase text-[#c40c18]">
           Bulk Import Menu (CSV + 1:1 Photos)
@@ -432,7 +459,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
         </div>
       </div>
 
-      {/* 1:1 Photo Tray */}
       {photoTray.length > 0 && (
         <div className="bg-white rounded-lg border border-[#1f140e]/15 p-4 space-y-2.5 shadow-sm">
           <div className="flex items-center justify-between">
@@ -486,7 +512,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
         </div>
       )}
 
-      {/* Editable Multi-Row Dish List */}
       {rows.length > 0 && (
         <div className="space-y-2.5">
           {rows.map((row, idx) => {
@@ -498,7 +523,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
                 className="bg-white rounded-lg border border-[#1f140e]/15 p-3 space-y-2.5 shadow-sm"
               >
                 <div className="flex items-start gap-3">
-                  {/* Clickable 1:1 Photo Slot */}
                   <div className="shrink-0 flex flex-col items-center gap-1">
                     <button
                       type="button"
@@ -535,7 +559,6 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
                     )}
                   </div>
 
-                  {/* Row Inputs */}
                   <div className="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-2">
                     <input
                       type="text"
@@ -578,48 +601,57 @@ export default function BulkImportTab({ categories, onSuccess, notify }: Props) 
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
-                    placeholder="Short 1-line description (optional)"
+                    placeholder="Description (optional)"
                     value={row.description}
                     onChange={(e) =>
                       updateRow(row.localId, { description: e.target.value })
                     }
-                    className="flex-1 min-w-[180px] rounded border border-[#1f140e]/20 px-2.5 py-1 text-xs"
+                    className="rounded border border-[#1f140e]/20 px-2.5 py-1.5 text-xs"
                   />
+                  <input
+                    type="text"
+                    placeholder="Sizes (Opt: Half KG:950 | Full KG:1800)"
+                    value={row.variants}
+                    onChange={(e) =>
+                      updateRow(row.localId, { variants: e.target.value })
+                    }
+                    className="rounded border border-[#1f140e]/20 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
 
-                  <div className="flex items-center gap-3 text-xs font-semibold">
-                    <label className="flex items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={row.is_deal}
-                        onChange={(e) =>
-                          updateRow(row.localId, { is_deal: e.target.checked })
-                        }
-                      />
-                      Deal
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={row.is_instant_available}
-                        onChange={(e) =>
-                          updateRow(row.localId, {
-                            is_instant_available: e.target.checked,
-                          })
-                        }
-                      />
-                      1-Hr
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => removeRow(row.localId)}
-                      className="text-[#c40c18] font-bold uppercase text-[11px]"
-                    >
-                      Remove
-                    </button>
-                  </div>
+                <div className="flex flex-wrap items-center justify-end gap-3 text-xs font-semibold pt-1">
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={row.is_deal}
+                      onChange={(e) =>
+                        updateRow(row.localId, { is_deal: e.target.checked })
+                      }
+                    />
+                    Deal
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={row.is_instant_available}
+                      onChange={(e) =>
+                        updateRow(row.localId, {
+                          is_instant_available: e.target.checked,
+                        })
+                      }
+                    />
+                    1-Hr
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => removeRow(row.localId)}
+                    className="text-[#c40c18] font-bold uppercase text-[11px]"
+                  >
+                    Remove
+                  </button>
                 </div>
               </div>
             );
