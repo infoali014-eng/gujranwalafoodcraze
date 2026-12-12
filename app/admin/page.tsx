@@ -58,6 +58,7 @@ export default function AdminDashboardPage() {
   const [quickSizeItemId, setQuickSizeItemId] = useState<string | null>(null);
   const [quickVariants, setQuickVariants] = useState<MenuVariant[]>([]);
   const [dishIsAvailable, setDishIsAvailable] = useState(true);
+  const [adminCatFilter, setAdminCatFilter] = useState('all');
 
   // Category Form State
   const [catName, setCatName] = useState('');
@@ -802,198 +803,258 @@ export default function AdminDashboardPage() {
               </button>
             </form>
 
-            {/* Existing Dishes List */}
-            <div className="space-y-2.5">
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-white rounded-lg border border-[#1f140e]/15 p-3"
+            {/* Existing Dishes List (Grouped & Sorted by Category) */}
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-xl uppercase text-[#1f140e]">
+                  Menu Items ({items.length})
+                </h2>
+                <select
+                  value={adminCatFilter}
+                  onChange={(e) => setAdminCatFilter(e.target.value)}
+                  className="rounded-md bg-white border border-[#1f140e]/20 px-3 py-1.5 text-xs font-semibold outline-none focus:border-[#c40c18]"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      {item.image_url ? (
-                        <img
-                          src={item.image_url}
-                          alt={item.name}
-                          className="w-14 h-14 rounded-md object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-14 h-14 rounded-md bg-[#ffbd59]/25 shrink-0" />
-                      )}
-                      <div>
-                        <h3 className="font-display text-lg uppercase leading-tight">
-                          {item.name}
-                        </h3>
-                        <p className="text-xs text-[#1f140e]/70">
-                          Rs. {item.price}
-                          {item.discount_price
-                            ? ` (Discount: Rs. ${item.discount_price})`
-                            : ''}
-                        </p>
-                      </div>
+                  <option value="all">All Categories</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                  <option value="uncategorized">Uncategorized</option>
+                </select>
+              </div>
+
+              {[
+                ...categories.map((c) => ({
+                  id: c.id,
+                  name: c.name,
+                  list: items
+                    .filter((i) => i.category_id === c.id)
+                    .sort((a, b) => a.name.localeCompare(b.name)),
+                })),
+                {
+                  id: 'uncategorized',
+                  name: 'Uncategorized',
+                  list: items
+                    .filter((i) => !i.category_id)
+                    .sort((a, b) => a.name.localeCompare(b.name)),
+                },
+              ]
+                .filter(
+                  (group) =>
+                    group.list.length > 0 &&
+                    (adminCatFilter === 'all' || adminCatFilter === group.id)
+                )
+                .map((group) => (
+                  <div key={group.id} className="space-y-2">
+                    <div className="flex items-center justify-between border-b-2 border-[#c40c18] pb-1">
+                      <h3 className="font-display text-lg uppercase text-[#c40c18]">
+                        {group.name}
+                      </h3>
+                      <span className="text-xs font-bold text-[#1f140e]/60 uppercase">
+                        {group.list.length} items
+                      </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          toggleDishField(item, 'is_instant_available')
-                        }
-                        className={`rounded px-2.5 py-1 text-[11px] font-bold uppercase ${
-                          item.is_instant_available
-                            ? 'bg-[#ffbd59] text-[#1f140e]'
-                            : 'bg-neutral-200 text-neutral-700'
-                        }`}
+                    {group.list.map((item) => (
+                      <div
+                        key={item.id}
+                        className="bg-white rounded-lg border border-[#1f140e]/15 p-3"
                       >
-                        {item.is_instant_available ? '1-Hr ON' : '1-Hr OFF'}
-                      </button>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            {item.image_url ? (
+                              <img
+                                src={item.image_url}
+                                alt={item.name}
+                                className="w-14 h-14 rounded-md object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-14 h-14 rounded-md bg-[#ffbd59]/25 shrink-0" />
+                            )}
+                            <div>
+                              <h4 className="font-display text-lg uppercase leading-tight">
+                                {item.name}
+                              </h4>
+                              <p className="text-xs text-[#1f140e]/70">
+                                Rs. {item.price}
+                                {item.discount_price
+                                  ? ` (Discount: Rs. ${item.discount_price})`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
 
-                      <button
-                        type="button"
-                        onClick={() => toggleDishField(item, 'is_deal')}
-                        className={`rounded px-2.5 py-1 text-[11px] font-bold uppercase ${
-                          item.is_deal
-                            ? 'bg-[#c40c18] text-[#fef2dc]'
-                            : 'bg-neutral-200 text-neutral-700'
-                        }`}
-                      >
-                        {item.is_deal ? 'Deal ON' : 'Deal OFF'}
-                      </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleDishField(item, 'is_instant_available')
+                              }
+                              className={`rounded px-2.5 py-1 text-[11px] font-bold uppercase ${
+                                item.is_instant_available
+                                  ? 'bg-[#ffbd59] text-[#1f140e]'
+                                  : 'bg-neutral-200 text-neutral-700'
+                              }`}
+                            >
+                              {item.is_instant_available
+                                ? '1-Hr ON'
+                                : '1-Hr OFF'}
+                            </button>
 
-                      <button
-                        type="button"
-                        onClick={() => toggleDishField(item, 'is_available')}
-                        className={`rounded px-2.5 py-1 text-[11px] font-bold uppercase ${
-                          item.is_available
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-neutral-200 text-neutral-700'
-                        }`}
-                      >
-                        {item.is_available ? 'Visible' : 'Hidden'}
-                      </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleDishField(item, 'is_deal')}
+                              className={`rounded px-2.5 py-1 text-[11px] font-bold uppercase ${
+                                item.is_deal
+                                  ? 'bg-[#c40c18] text-[#fef2dc]'
+                                  : 'bg-neutral-200 text-neutral-700'
+                              }`}
+                            >
+                              {item.is_deal ? 'Deal ON' : 'Deal OFF'}
+                            </button>
 
-                      <button
-                        type="button"
-                        onClick={() => startEditDish(item)}
-                        className="rounded border border-[#1f140e]/30 px-2.5 py-1 text-[11px] font-bold uppercase"
-                      >
-                        Edit
-                      </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleDishField(item, 'is_available')
+                              }
+                              className={`rounded px-2.5 py-1 text-[11px] font-bold uppercase ${
+                                item.is_available
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-neutral-200 text-neutral-700'
+                              }`}
+                            >
+                              {item.is_available ? 'Visible' : 'Hidden'}
+                            </button>
 
-                      <button
-                        type="button"
-                        onClick={() => openQuickSizes(item)}
-                        className="rounded border border-[#c40c18] bg-[#fef2dc] text-[#c40c18] px-2.5 py-1 text-[11px] font-bold uppercase"
-                      >
-                        Sizes ({item.variants?.length || 0})
-                      </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditDish(item)}
+                              className="rounded border border-[#1f140e]/30 px-2.5 py-1 text-[11px] font-bold uppercase"
+                            >
+                              Edit
+                            </button>
 
-                      <button
-                        type="button"
-                        onClick={() => deleteDish(item.id)}
-                        className="rounded border border-[#c40c18] text-[#c40c18] px-2.5 py-1 text-[11px] font-bold uppercase"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
+                            <button
+                              type="button"
+                              onClick={() => openQuickSizes(item)}
+                              className="rounded border border-[#c40c18] bg-[#fef2dc] text-[#c40c18] px-2.5 py-1 text-[11px] font-bold uppercase"
+                            >
+                              Sizes ({item.variants?.length || 0})
+                            </button>
 
-                  {quickSizeItemId === item.id && (
-                    <div className="w-full mt-3 pt-3 border-t border-[#1f140e]/10 space-y-2">
-                      {quickVariants.map((v, idx) => (
-                        <div
-                          key={idx}
-                          className="grid grid-cols-4 gap-1.5 items-center"
-                        >
-                          <input
-                            type="text"
-                            placeholder="Size"
-                            value={v.label}
-                            onChange={(e) =>
-                              setQuickVariants((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? { ...x, label: e.target.value }
-                                    : x
-                                )
-                              )
-                            }
-                            className="rounded border border-[#1f140e]/20 px-2 py-1 text-xs"
-                          />
-                          <input
-                            type="number"
-                            placeholder="Price"
-                            value={v.price || ''}
-                            onChange={(e) =>
-                              setQuickVariants((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? { ...x, price: Number(e.target.value) }
-                                    : x
-                                )
-                              )
-                            }
-                            className="rounded border border-[#1f140e]/20 px-2 py-1 text-xs"
-                          />
-                          <input
-                            type="number"
-                            placeholder="Disc. (Opt)"
-                            value={v.discount_price || ''}
-                            onChange={(e) =>
-                              setQuickVariants((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? {
-                                        ...x,
-                                        discount_price: e.target.value
-                                          ? Number(e.target.value)
-                                          : null,
-                                      }
-                                    : x
-                                )
-                              )
-                            }
-                            className="rounded border border-[#1f140e]/20 px-2 py-1 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setQuickVariants((prev) =>
-                                prev.filter((_, i) => i !== idx)
-                              )
-                            }
-                            className="text-[11px] font-bold uppercase text-[#c40c18]"
-                          >
-                            Remove
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteDish(item.id)}
+                              className="rounded border border-[#c40c18] text-[#c40c18] px-2.5 py-1 text-[11px] font-bold uppercase"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </div>
-                      ))}
 
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setQuickVariants((prev) => [
-                              ...prev,
-                              { label: '', price: 0, discount_price: null },
-                            ])
-                          }
-                          className="rounded border border-[#1f140e]/25 px-2.5 py-1 text-[11px] font-bold uppercase"
-                        >
-                          + Add Row
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => saveQuickSizes(item)}
-                          className="rounded bg-[#c40c18] text-[#fef2dc] px-3 py-1 text-[11px] font-bold uppercase"
-                        >
-                          Save Sizes
-                        </button>
+                        {quickSizeItemId === item.id && (
+                          <div className="w-full mt-3 pt-3 border-t border-[#1f140e]/10 space-y-2">
+                            {quickVariants.map((v, idx) => (
+                              <div
+                                key={idx}
+                                className="grid grid-cols-4 gap-1.5 items-center"
+                              >
+                                <input
+                                  type="text"
+                                  placeholder="Size"
+                                  value={v.label}
+                                  onChange={(e) =>
+                                    setQuickVariants((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? { ...x, label: e.target.value }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="rounded border border-[#1f140e]/20 px-2 py-1 text-xs"
+                                />
+                                <input
+                                  type="number"
+                                  placeholder="Price"
+                                  value={v.price || ''}
+                                  onChange={(e) =>
+                                    setQuickVariants((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              price: Number(e.target.value),
+                                            }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="rounded border border-[#1f140e]/20 px-2 py-1 text-xs"
+                                />
+                                <input
+                                  type="number"
+                                  placeholder="Disc. (Opt)"
+                                  value={v.discount_price || ''}
+                                  onChange={(e) =>
+                                    setQuickVariants((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              discount_price: e.target.value
+                                                ? Number(e.target.value)
+                                                : null,
+                                            }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="rounded border border-[#1f140e]/20 px-2 py-1 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQuickVariants((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  className="text-[11px] font-bold uppercase text-[#c40c18]"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            ))}
+
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickVariants((prev) => [
+                                    ...prev,
+                                    { label: '', price: 0, discount_price: null },
+                                  ])
+                                }
+                                className="rounded border border-[#1f140e]/25 px-2.5 py-1 text-[11px] font-bold uppercase"
+                              >
+                                + Add Row
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveQuickSizes(item)}
+                                className="rounded bg-[#c40c18] text-[#fef2dc] px-3 py-1 text-[11px] font-bold uppercase"
+                              >
+                                Save Sizes
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  )}
-                </div>
-              ))}
+                    ))}
+                  </div>
+                ))}
             </div>
           </div>
         )}
